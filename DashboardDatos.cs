@@ -1,0 +1,145 @@
+using System;
+using System.Data;
+using System.Data.SqlClient;
+
+namespace VentasDashboard
+{
+    public class DashboardDatos
+    {
+        private DataTable Consultar(string sql)
+        {
+            using (SqlConnection cn = Conexion.ObtenerConexion())
+            using (SqlDataAdapter da = new SqlDataAdapter(sql, cn))
+            {
+                DataTable dt = new DataTable();
+                da.Fill(dt);
+                return dt;
+            }
+        }
+
+        internal DataSet CatalogosVenta()
+        {
+            const string sql = @"
+                SELECT ID, NOMBRE FROM dbo.CLIENTE ORDER BY ID;
+                SELECT ID, NOMBRE FROM dbo.USUARIO ORDER BY NOMBRE, ID;
+                SELECT ID, NOMBRE FROM dbo.TIPO_PAGO ORDER BY ID;
+
+                DECLARE @HOY DATE = CAST(GETDATE() AS DATE);
+
+                SELECT L.ID, P.ID AS PRODUCTO_ID, P.NOMBRE AS PRODUCTO,
+                       P.PRECIO, L.STOCK_LOTE, L.FECHA_VENCIMIENTO AS VENCE,
+                       CONCAT(L.CODIGO_LOTE, ' | Stock: ', L.STOCK_LOTE,
+                              ' | Vence: ',
+                              CONVERT(CHAR(10), L.FECHA_VENCIMIENTO, 103)) AS ETIQUETA
+                FROM dbo.LOTE L
+                JOIN dbo.PRODUCTO P ON P.ID = L.PRODUCTO_ID
+                WHERE L.ESTADO = 'ACTIVO'
+                  AND @HOY BETWEEN L.FECHA_PRODUCCION AND L.FECHA_VENCIMIENTO
+                  AND L.STOCK_LOTE > 0
+                  AND P.STOCK > 0
+                  AND P.PRECIO > 0
+                ORDER BY P.NOMBRE, L.FECHA_VENCIMIENTO, L.ID;";
+
+            using (var conexion = Conexion.ObtenerConexion())
+            using (var adaptador = new SqlDataAdapter(sql, conexion))
+            {
+                var resultado = new DataSet();
+                adaptador.Fill(resultado);
+                return resultado;
+            }
+        }
+
+        internal int RegistrarVenta(Guid solicitudId, int clienteId, int usuarioId,
+            int pagoId, string comprobante, int loteId, int cantidad, decimal precio)
+        {
+            using (var conexion = Conexion.ObtenerConexion())
+            using (var comando = new SqlCommand("dbo.SP_REGISTRAR_VENTA", conexion))
+            {
+                comando.CommandType = CommandType.StoredProcedure;
+
+                comando.Parameters.Add("@SOLICITUD_ID", SqlDbType.UniqueIdentifier).Value = solicitudId;
+                comando.Parameters.Add("@CLIENTE_ID", SqlDbType.Int).Value = clienteId;
+                comando.Parameters.Add("@USUARIO_ID", SqlDbType.Int).Value = usuarioId;
+                comando.Parameters.Add("@TIPO_PAGO_ID", SqlDbType.Int).Value = pagoId;
+                comando.Parameters.Add("@COMPROBANTE", SqlDbType.VarChar, 20).Value = comprobante;
+                comando.Parameters.Add("@LOTE_ID", SqlDbType.Int).Value = loteId;
+                comando.Parameters.Add("@CANTIDAD", SqlDbType.Int).Value = cantidad;
+
+                var precioEsperado = comando.Parameters.Add("@PRECIO_ESPERADO", SqlDbType.Decimal);
+                precioEsperado.Precision = 10;
+                precioEsperado.Scale = 2;
+                precioEsperado.Value = precio;
+
+                conexion.Open();
+                return (int)comando.ExecuteScalar();
+            }
+        }
+
+        public DataRow Indicadores()
+        {
+            string sql = @"SELECT
+                               (SELECT COUNT(*) FROM VENTA)              AS ventas,
+                               (SELECT ISNULL(SUM(TOTAL), 0) FROM VENTA) AS monto,
+                               (SELECT ISNULL(AVG(TOTAL), 0) FROM VENTA) AS ticket,
+                               i.TOTAL_PRODUCTOS                         AS productos,
+                               i.TOTAL_UNIDADES                          AS unidades,
+                               i.UNIDADES_PARA_REMATAR                   AS remate,
+                               i.UNIDADES_VENCIDAS                       AS vencidas,
+                               i.UNIDADES_CONTAMINADAS                   AS contaminadas
+                           FROM VW_INDICADOR_PRODUCTOS i";
+            return Consultar(sql).Rows[0];
+        }
+
+        public DataTable VentasPorDia()
+        {
+            return Consultar(@"SELECT CONVERT(CHAR(5), d.dia, 103) AS etiqueta,
+                                      d.monto AS valor
+                               FROM (SELECT CAST(FECHA AS DATE) AS dia, SUM(TOTAL) AS monto
+                                     FROM VENTA
+                                     GROUP BY CAST(FECHA AS DATE)) d
+                               ORDER BY d.dia");
+        }
+
+        public DataTable VentasPorTipoPago()
+        {
+            return Consultar(@"SELECT TIPO_PAGO AS etiqueta, MONTO AS valor
+                               FROM VW_VENTAS_POR_TIPO_PAGO
+                               WHERE NRO_VENTAS > 0
+                               ORDER BY MONTO DESC");
+        }
+
+        public DataTable ConsumoPorDistrito()
+        {
+            return Consultar(@"SELECT DISTRITO AS etiqueta, UNIDADES AS valor
+                               FROM VW_CONSUMO_POR_DISTRITO
+                               ORDER BY UNIDADES DESC");
+        }
+
+        public DataTable TopProductos()
+        {
+            return Consultar(@"SELECT TOP 5 p.NOMBRE AS etiqueta, SUM(dv.CANTIDAD) AS valor
+                               FROM DETALLE_VENTA dv
+                               INNER JOIN LOTE l ON l.ID = dv.LOTE_ID
+                               INNER JOIN PRODUCTO p ON p.ID = l.PRODUCTO_ID
+                               GROUP BY p.NOMBRE
+                               ORDER BY valor DESC");
+        }
+
+        public DataTable EstadoInventario()
+        {
+            return Consultar(@"SELECT ESTADO_ALERTA AS etiqueta, SUM(STOCK_LOTE) AS valor
+                               FROM VW_ALERTA_VENCIMIENTO
+                               GROUP BY ESTADO_ALERTA
+                               HAVING SUM(STOCK_LOTE) > 0");
+        }
+
+        public DataTable Alertas()
+        {
+            return Consultar(@"SELECT CODIGO_LOTE, PRODUCTO, FECHA_VENCIMIENTO,
+                                      DIAS_PARA_VENCER, STOCK_LOTE, ESTADO_ALERTA, ACCION
+                               FROM VW_ALERTA_VENCIMIENTO
+                               WHERE ESTADO_ALERTA <> 'VIGENTE' AND STOCK_LOTE > 0
+                               ORDER BY DIAS_PARA_VENCER");
+        }
+    }
+}
