@@ -19,7 +19,46 @@ namespace VentasDashboard
 
         internal DataTable Clientes()
         {
-            return Consultar("SELECT ID, NOMBRE FROM dbo.CLIENTE ORDER BY ID;");
+            return Consultar("SELECT ID, DNI, NOMBRE FROM dbo.CLIENTE ORDER BY ID;");
+        }
+
+        internal bool ExisteCliente(string documento)
+        {
+            const string sql = "SELECT TOP (1) 1 FROM dbo.CLIENTE WHERE LTRIM(RTRIM(DNI)) = @Documento;";
+            using (var conexion = Conexion.ObtenerConexion())
+            using (var comando = new SqlCommand(sql, conexion))
+            {
+                comando.Parameters.Add("@Documento", SqlDbType.VarChar, 11).Value = documento;
+                conexion.Open();
+                return comando.ExecuteScalar() != null;
+            }
+        }
+
+        internal string RespaldarBase()
+        {
+            const string sql = @"
+                DECLARE @Carpeta nvarchar(4000) =
+                    CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultBackupPath'));
+                IF NULLIF(@Carpeta, N'') IS NULL
+                    THROW 50009, N'SQL Server no informó su carpeta predeterminada de respaldos.', 1;
+
+                DECLARE @Separador nchar(1) =
+                    CASE WHEN LEFT(@Carpeta, 1) = N'/' THEN N'/' ELSE NCHAR(92) END;
+                DECLARE @Ruta nvarchar(4000) = @Carpeta +
+                    CASE WHEN RIGHT(@Carpeta, 1) IN (N'/', NCHAR(92)) THEN N'' ELSE @Separador END
+                    + N'BD_VENTAS_' + REPLACE(REPLACE(CONVERT(nvarchar(19), SYSDATETIME(), 126), N':', N''), N'-', N'')
+                    + N'_' + CONVERT(nvarchar(36), NEWID()) + N'.bak';
+
+                BACKUP DATABASE [BD_VENTAS] TO DISK = @Ruta WITH COPY_ONLY, CHECKSUM;
+                SELECT @Ruta;";
+
+            using (var conexion = Conexion.ObtenerConexion())
+            using (var comando = new SqlCommand(sql, conexion))
+            {
+                comando.CommandTimeout = 0;
+                conexion.Open();
+                return (string)comando.ExecuteScalar();
+            }
         }
 
         internal DataTable Distritos()
@@ -91,14 +130,14 @@ namespace VentasDashboard
         internal DataSet CatalogosVenta()
         {
             const string sql = @"
-                SELECT ID, NOMBRE FROM dbo.CLIENTE ORDER BY ID;
+                SELECT ID, DNI, NOMBRE FROM dbo.CLIENTE ORDER BY ID;
                 SELECT ID, NOMBRE FROM dbo.USUARIO ORDER BY NOMBRE, ID;
                 SELECT ID, NOMBRE FROM dbo.TIPO_PAGO ORDER BY ID;
 
                 DECLARE @HOY DATE = CAST(GETDATE() AS DATE);
 
                 SELECT L.ID, P.ID AS PRODUCTO_ID, P.NOMBRE AS PRODUCTO,
-                       P.PRECIO, L.STOCK_LOTE, L.FECHA_VENCIMIENTO AS VENCE,
+                       P.PRECIO, L.STOCK_LOTE, L.FECHA_VENCIMIENTO AS VENCE, L.CODIGO_LOTE,
                        CONCAT(L.CODIGO_LOTE, ' | Stock: ', L.STOCK_LOTE,
                               ' | Vence: ',
                               CONVERT(CHAR(10), L.FECHA_VENCIMIENTO, 103)) AS ETIQUETA

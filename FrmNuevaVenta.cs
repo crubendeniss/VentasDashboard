@@ -2,6 +2,7 @@
 using System.Data;
 using System.Data.SqlClient;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace VentasDashboard
@@ -42,6 +43,9 @@ namespace VentasDashboard
             Padding = new Padding(16)
         };
 
+        private readonly TextBox filtroCliente = new TextBox { Dock = DockStyle.Fill, AccessibleName = "Filtrar por DNI, RUC o nombre" };
+        private readonly TextBox filtroProducto = new TextBox { Dock = DockStyle.Fill, AccessibleName = "Filtrar por producto o lote" };
+        private DataTable clientes;
         private readonly DataTable lotes;
 
         public int VentaId { get; private set; }
@@ -52,7 +56,7 @@ namespace VentasDashboard
 
             Text = "Nueva venta";
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(620, 440);
+            ClientSize = new Size(650, 500);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -62,6 +66,7 @@ namespace VentasDashboard
             campos.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175));
             campos.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
+            AgregarCampo("Buscar cliente", filtroCliente);
             var selectorCliente = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Fill, AutoSize = true };
             selectorCliente.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             selectorCliente.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
@@ -76,6 +81,7 @@ namespace VentasDashboard
             AgregarCampo("Vendedor", vendedor);
             AgregarCampo("Medio de pago", pago);
             AgregarCampo("Tipo de comprobante", comprobante);
+            AgregarCampo("Buscar producto o lote", filtroProducto);
             AgregarCampo("Producto", producto);
             AgregarCampo("Lote", lote);
             AgregarCampo("Cantidad", cantidad);
@@ -108,16 +114,17 @@ namespace VentasDashboard
             DataSet catalogos = datos.CatalogosVenta();
             lotes = catalogos.Tables[3];
 
-            Enlazar(cliente, catalogos.Tables[0], "NOMBRE", "ID");
+            clientes = catalogos.Tables[0];
+            FiltrarClientes();
             Enlazar(vendedor, catalogos.Tables[1], "NOMBRE", "ID");
             Enlazar(pago, catalogos.Tables[2], "NOMBRE", "ID");
 
             comprobante.Items.AddRange(new object[] { "Boleta", "Factura" });
             comprobante.SelectedIndex = 0;
 
-            DataTable productos = lotes.DefaultView.ToTable(
-                true, "PRODUCTO_ID", "PRODUCTO");
-            Enlazar(producto, productos, "PRODUCTO", "PRODUCTO_ID");
+            FiltrarProductos();
+            filtroCliente.TextChanged += (sender, e) => FiltrarClientes();
+            filtroProducto.TextChanged += (sender, e) => FiltrarProductos();
 
             producto.SelectedIndexChanged += (sender, e) => CargarLotes();
             lote.SelectedIndexChanged += (sender, e) => ActualizarImporte();
@@ -158,15 +165,66 @@ namespace VentasDashboard
             campos.Controls.Add(control, 1, fila);
         }
 
+        private static bool Coincide(object valor, string filtro)
+        {
+            return CultureInfo.GetCultureInfo("es-PE").CompareInfo.IndexOf(
+                Convert.ToString(valor), filtro, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+        }
+
+        private void FiltrarClientes()
+        {
+            object anterior = cliente.SelectedValue;
+            string filtro = filtroCliente.Text.Trim();
+            DataTable visibles = clientes.Clone();
+            foreach (DataRow fila in clientes.Rows)
+            {
+                if (Coincide(fila["NOMBRE"], filtro) || Coincide(fila["DNI"], filtro))
+                    visibles.ImportRow(fila);
+            }
+            Enlazar(cliente, visibles, "NOMBRE", "ID");
+            if (anterior is int id && visibles.Select("ID = " + id).Length > 0)
+                cliente.SelectedValue = id;
+
+            ActualizarImporte();
+        }
+
+        private bool CoincideProducto(DataRow fila, string filtro)
+        {
+            return Coincide(fila["PRODUCTO"], filtro) || Coincide(fila["CODIGO_LOTE"], filtro);
+        }
+
+        private void FiltrarProductos()
+        {
+            object anterior = producto.SelectedValue;
+            string filtro = filtroProducto.Text.Trim();
+            DataTable coincidencias = lotes.Clone();
+            foreach (DataRow fila in lotes.Rows)
+            {
+                if (CoincideProducto(fila, filtro))
+                    coincidencias.ImportRow(fila);
+            }
+            DataTable productos = coincidencias.DefaultView.ToTable(true, "PRODUCTO_ID", "PRODUCTO");
+            Enlazar(producto, productos, "PRODUCTO", "PRODUCTO_ID");
+            if (anterior is int id && productos.Select("PRODUCTO_ID = " + id).Length > 0)
+                producto.SelectedValue = id;
+
+            CargarLotes();
+        }
+
         private void CargarLotes()
         {
-            string filtro = producto.SelectedValue is int id
-                ? "PRODUCTO_ID = " + id
-                : "1 = 0";
-
-            var disponibles = new DataView(
-                lotes, filtro, "VENCE ASC, ID ASC", DataViewRowState.CurrentRows);
-            Enlazar(lote, disponibles, "ETIQUETA", "ID");
+            var coincidencias = lotes.Clone();
+            string filtro = filtroProducto.Text.Trim();
+            if (producto.SelectedValue is int id)
+            {
+                foreach (DataRow fila in lotes.Rows)
+                {
+                    if ((int)fila["PRODUCTO_ID"] == id && CoincideProducto(fila, filtro))
+                        coincidencias.ImportRow(fila);
+                }
+            }
+            coincidencias.DefaultView.Sort = "VENCE ASC, ID ASC";
+            Enlazar(lote, coincidencias.DefaultView, "ETIQUETA", "ID");
             ActualizarImporte();
         }
 
@@ -214,7 +272,9 @@ namespace VentasDashboard
                     if (formulario.ShowDialog(this) != DialogResult.OK)
                         return;
 
-                    Enlazar(cliente, datos.Clientes(), "NOMBRE", "ID");
+                    clientes = datos.Clientes();
+                    filtroCliente.Clear();
+                    FiltrarClientes();
                     cliente.SelectedValue = formulario.ClienteId;
                     ActualizarImporte();
                 }
