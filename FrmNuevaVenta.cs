@@ -291,6 +291,7 @@ namespace VentasDashboard
                 || !int.TryParse(cantidad.Text, out int unidades))
                 return;
 
+            bool permiteReintento = true;
             try
             {
                 VentaId = datos.RegistrarVenta(
@@ -301,7 +302,8 @@ namespace VentasDashboard
                     (string)comprobante.SelectedItem,
                     (int)lote.SelectedValue,
                     unidades,
-                    (decimal)fila["PRECIO"]);
+                    (decimal)fila["PRECIO"],
+                    out permiteReintento);
 
                 DialogResult = DialogResult.OK;
             }
@@ -314,11 +316,18 @@ namespace VentasDashboard
                 MessageBox.Show(this, "Ejecuta el SQL del paso 1 en la base que usa el dashboard.",
                     "Falta el procedimiento de registro");
             }
+            catch (InvalidOperationException ex)
+            {
+                MessageBox.Show(this, ex.Message, "No se pudo registrar la venta");
+            }
             catch (SqlException ex)
             {
                 campos.Enabled = false;
-                MessageBox.Show(this,
-                    "No se pudo confirmar el resultado. Pulsa Guardar venta para reintentar la misma solicitud."
+                guardar.Enabled = permiteReintento;
+                string instrucciones = permiteReintento
+                    ? "Pulsa Guardar venta para reintentar la misma solicitud."
+                    : "Comprueba en el dashboard o en SQL Server si se guardó antes de registrar otra venta.";
+                MessageBox.Show(this, "No se pudo confirmar el resultado. " + instrucciones
                     + Environment.NewLine + ex.Message, "Nueva venta");
             }
         }

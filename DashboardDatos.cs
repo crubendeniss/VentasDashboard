@@ -160,14 +160,39 @@ namespace VentasDashboard
         }
 
         internal int RegistrarVenta(Guid solicitudId, int clienteId, int usuarioId,
-            int pagoId, string comprobante, int loteId, int cantidad, decimal precio)
+            int pagoId, string comprobante, int loteId, int cantidad, decimal precio, out bool permiteReintento)
         {
+            // Hasta ejecutar el comando de escritura, cualquier error permite volver a intentar.
+            permiteReintento = true;
             using (var conexion = Conexion.ObtenerConexion())
-            using (var comando = new SqlCommand("dbo.SP_REGISTRAR_VENTA", conexion))
+            using (var comando = conexion.CreateCommand())
             {
-                comando.CommandType = CommandType.StoredProcedure;
+                conexion.Open();
 
-                comando.Parameters.Add("@SOLICITUD_ID", SqlDbType.UniqueIdentifier).Value = solicitudId;
+                // Comprobar el esquema en un comando separado evita que SQL Server compile
+                // referencias a columnas ausentes antes de evaluar una condición.
+                comando.CommandText = @"
+                    SELECT CAST(CASE WHEN COL_LENGTH('dbo.VENTA', 'SOLICITUD_ID') IS NULL
+                                     THEN 0 ELSE 1 END AS bit) AS UsaSolicitud,
+                           (SELECT TOP (1) Nombre
+                            FROM (VALUES ('ID'), ('FECHA'), ('CLIENTE_ID'), ('TOTAL'), ('USUARIO_ID'),
+                                         ('SUBTOTAL'), ('IGV'), ('TIPO_COMPROBANTE'), ('TIPO_PAGO_ID')) C(Nombre)
+                            WHERE COL_LENGTH('dbo.VENTA', Nombre) IS NULL
+                            ORDER BY Nombre) AS ColumnaFaltante;";
+                bool usaSolicitud;
+                using (var esquema = comando.ExecuteReader())
+                {
+                    esquema.Read();
+                    usaSolicitud = esquema.GetBoolean(0);
+                    if (!esquema.IsDBNull(1))
+                        throw new InvalidOperationException("Falta la columna dbo.VENTA." + esquema.GetString(1)
+                            + ". Conecta la aplicación al esquema completo de ventas.");
+                }
+
+                comando.CommandText = usaSolicitud ? "dbo.SP_REGISTRAR_VENTA" : RegistroVentaCompatible.Sql;
+                comando.CommandType = usaSolicitud ? CommandType.StoredProcedure : CommandType.Text;
+                if (usaSolicitud)
+                    comando.Parameters.Add("@SOLICITUD_ID", SqlDbType.UniqueIdentifier).Value = solicitudId;
                 comando.Parameters.Add("@CLIENTE_ID", SqlDbType.Int).Value = clienteId;
                 comando.Parameters.Add("@USUARIO_ID", SqlDbType.Int).Value = usuarioId;
                 comando.Parameters.Add("@TIPO_PAGO_ID", SqlDbType.Int).Value = pagoId;
@@ -180,7 +205,7 @@ namespace VentasDashboard
                 precioEsperado.Scale = 2;
                 precioEsperado.Value = precio;
 
-                conexion.Open();
+                permiteReintento = usaSolicitud;
                 return (int)comando.ExecuteScalar();
             }
         }
