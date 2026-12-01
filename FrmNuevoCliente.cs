@@ -1,6 +1,7 @@
 using System;
 using System.Data.SqlClient;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace VentasDashboard
@@ -14,6 +15,13 @@ namespace VentasDashboard
         private readonly TextBox direccion = new TextBox { MaxLength = 150 };
         private readonly ComboBox distrito = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
 
+        private readonly Label estado = new Label { AutoSize = true, MaximumSize = new Size(525, 0) };
+        private readonly Button buscar = new Button { Text = "Buscar", Dock = DockStyle.Fill };
+        private readonly Timer pausa = new Timer { Interval = 700 };
+        private int revision;
+        private string nombreAutocompletado;
+        private string direccionAutocompletada;
+
         internal int ClienteId { get; private set; }
 
         internal FrmNuevoCliente(DashboardDatos datos)
@@ -26,7 +34,7 @@ namespace VentasDashboard
             MinimizeBox = false;
             Font = new Font("Segoe UI", 10);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(550, 270);
+            ClientSize = new Size(580, 300);
 
             var campos = new TableLayoutPanel
             {
@@ -37,7 +45,38 @@ namespace VentasDashboard
             campos.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
             campos.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-            AgregarCampo(campos, "DNI / RUC", documento);
+            var entrada = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
+            entrada.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            entrada.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+            documento.Dock = DockStyle.Fill;
+            entrada.Controls.Add(documento, 0, 0);
+            entrada.Controls.Add(buscar, 1, 0);
+            AgregarCampo(campos, "DNI / RUC", entrada);
+            buscar.Click += async (sender, args) => await BuscarAsync(true);
+            documento.KeyDown += async (sender, args) =>
+            {
+                if (args.KeyCode != Keys.Enter)
+                    return;
+                args.SuppressKeyPress = true;
+                await BuscarAsync(true);
+            };
+            documento.TextChanged += (sender, args) =>
+            {
+                revision++;
+                if (nombre.Text == nombreAutocompletado)
+                    nombre.Clear();
+                if (direccion.Text == direccionAutocompletada)
+                    direccion.Clear();
+                nombreAutocompletado = null;
+                direccionAutocompletada = null;
+                buscar.Enabled = true;
+                estado.Text = "";
+                pausa.Stop();
+                if (ConsultaDocumento.Valido(documento.Text.Trim()))
+                    pausa.Start();
+            };
+            pausa.Tick += async (sender, args) => await BuscarAsync(false);
+            Disposed += (sender, args) => pausa.Dispose();
             AgregarCampo(campos, "Nombre o razón social", nombre);
             AgregarCampo(campos, "Teléfono", telefono);
             AgregarCampo(campos, "Dirección", direccion);
@@ -46,6 +85,11 @@ namespace VentasDashboard
             distrito.DisplayMember = "NOMBRE";
             distrito.ValueMember = "ID";
             distrito.DataSource = datos.Distritos();
+
+            int filaEstado = campos.RowCount++;
+            campos.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            campos.Controls.Add(estado, 0, filaEstado);
+            campos.SetColumnSpan(estado, 2);
 
             var guardar = new Button { Text = "Guardar cliente", AutoSize = true };
             guardar.Click += Guardar;
@@ -86,10 +130,70 @@ namespace VentasDashboard
             campos.Controls.Add(control, 1, fila);
         }
 
+        private async Task BuscarAsync(bool manual)
+        {
+            pausa.Stop();
+            string numero = documento.Text.Trim();
+            if (!buscar.Enabled)
+                return;
+            if (!ConsultaDocumento.Valido(numero))
+            {
+                if (manual)
+                    estado.Text = "Escribe un DNI de 8 dígitos o un RUC de 11 dígitos.";
+                return;
+            }
+
+            int consulta = ++revision;
+            string nombreAnterior = nombre.Text;
+            string direccionAnterior = direccion.Text;
+            buscar.Enabled = false;
+            estado.Text = "Buscando…";
+            try
+            {
+                bool existe = await Task.Run(() => datos.ExisteCliente(numero));
+                if (IsDisposed || consulta != revision)
+                    return;
+                if (existe)
+                {
+                    estado.Text = "Este DNI o RUC ya está registrado. Selecciona el cliente existente.";
+                    return;
+                }
+
+                var resultado = await ConsultaDocumento.BuscarAsync(numero);
+                if (IsDisposed || consulta != revision)
+                    return;
+
+                if (nombre.Text == nombreAnterior)
+                    nombre.Text = nombreAutocompletado = Limitar(resultado.Nombre, nombre.MaxLength);
+                if (direccion.Text == direccionAnterior && resultado.Direccion.Length > 0)
+                    direccion.Text = direccionAutocompletada = Limitar(resultado.Direccion, direccion.MaxLength);
+                estado.Text = "Datos encontrados. Revisa y completa los campos.";
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException || ex is SqlException
+                || ex is OperationCanceledException || ex is InvalidOperationException || ex is ArgumentException
+                || ex is FormatException)
+            {
+                if (!IsDisposed && consulta == revision)
+                    estado.Text = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CHANTA_DNI_TOKEN"))
+                        ? "Configura CHANTA_DNI_TOKEN o ingresa los datos manualmente."
+                        : "No se pudo completar la búsqueda. Puedes ingresar los datos manualmente.";
+            }
+            finally
+            {
+                if (!IsDisposed && consulta == revision)
+                    buscar.Enabled = true;
+            }
+        }
+
+        private static string Limitar(string texto, int maximo)
+        {
+            return texto.Length <= maximo ? texto : texto.Substring(0, maximo);
+        }
+
         private void Guardar(object sender, EventArgs e)
         {
             string numero = documento.Text.Trim();
-            if (!System.Text.RegularExpressions.Regex.IsMatch(numero, @"\A(?:[0-9]{8}|[0-9]{11})\z"))
+            if (!ConsultaDocumento.Valido(numero))
             {
                 MessageBox.Show(this, "Escribe un DNI de 8 dígitos o un RUC de 11 dígitos.", Text);
                 documento.Focus();

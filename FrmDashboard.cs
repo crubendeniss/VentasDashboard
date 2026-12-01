@@ -2,6 +2,7 @@ using System;
 using System.Data;
 using System.Data.SqlClient;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Forms.DataVisualization.Charting;
 
@@ -66,13 +67,13 @@ namespace VentasDashboard
         {
             TableLayoutPanel h = new TableLayoutPanel();
             h.Dock = DockStyle.Fill;
-            h.ColumnCount = 5;
-            h.RowCount = 1;
+            h.ColumnCount = 6;
+            h.RowCount = 2;
+            h.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
+            h.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
             h.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            h.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
-            h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
-            h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+            for (int columna = 1; columna < h.ColumnCount; columna++)
+                h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
 
             Label titulo = new Label();
             titulo.Text = "DASHBOARD DE VENTAS";
@@ -86,7 +87,7 @@ namespace VentasDashboard
             lblActualizado.ForeColor = Color.FromArgb(90, 100, 120);
             lblActualizado.AutoSize = true;
             lblActualizado.Dock = DockStyle.Fill;
-            lblActualizado.TextAlign = ContentAlignment.MiddleRight;
+            lblActualizado.TextAlign = ContentAlignment.MiddleLeft;
 
             Button actualizar = new Button();
             actualizar.Text = "Actualizar";
@@ -95,8 +96,9 @@ namespace VentasDashboard
             actualizar.Click += btnActualizar_Click;
 
             h.Controls.Add(titulo, 0, 0);
-            h.Controls.Add(lblActualizado, 1, 0);
-            h.Controls.Add(actualizar, 2, 0);
+            h.Controls.Add(lblActualizado, 0, 1);
+            h.Controls.Add(actualizar, 1, 0);
+            h.SetRowSpan(actualizar, 2);
 
             var nuevaVenta = new Button
             {
@@ -105,7 +107,8 @@ namespace VentasDashboard
                 Margin = new Padding(8, 8, 0, 8)
             };
             nuevaVenta.Click += btnNuevaVenta_Click;
-            h.Controls.Add(nuevaVenta, 3, 0);
+            h.Controls.Add(nuevaVenta, 2, 0);
+            h.SetRowSpan(nuevaVenta, 2);
 
             var nuevoCliente = new Button
             {
@@ -114,7 +117,18 @@ namespace VentasDashboard
                 Margin = new Padding(8, 8, 0, 8)
             };
             nuevoCliente.Click += btnNuevoCliente_Click;
-            h.Controls.Add(nuevoCliente, 4, 0);
+            h.Controls.Add(nuevoCliente, 3, 0);
+            h.SetRowSpan(nuevoCliente, 2);
+
+            var exportar = new Button { Text = "Exportar Excel", Dock = DockStyle.Fill, Margin = new Padding(8, 8, 0, 8) };
+            exportar.Click += ExportarExcel;
+            h.Controls.Add(exportar, 4, 0);
+            h.SetRowSpan(exportar, 2);
+
+            var respaldar = new Button { Text = "Respaldar BD", Dock = DockStyle.Fill, Margin = new Padding(8, 8, 0, 8) };
+            respaldar.Click += RespaldarBase;
+            h.Controls.Add(respaldar, 5, 0);
+            h.SetRowSpan(respaldar, 2);
 
             return h;
         }
@@ -286,6 +300,63 @@ namespace VentasDashboard
         private void btnActualizar_Click(object sender, EventArgs e)
         {
             Cargar();
+        }
+
+        private async void ExportarExcel(object sender, EventArgs e)
+        {
+            using (var dialogo = new SaveFileDialog
+            {
+                Filter = "Libro de Excel (*.xlsx)|*.xlsx",
+                FileName = "SYNKAT-reporte-" + DateTime.Now.ToString("yyyyMMdd") + ".xlsx",
+                DefaultExt = "xlsx",
+                AddExtension = true
+            })
+            {
+                if (dialogo.ShowDialog(this) != DialogResult.OK)
+                    return;
+
+                var boton = (Button)sender;
+                string ruta = dialogo.FileName;
+                boton.Enabled = false;
+                try
+                {
+                    await Task.Run(() => ReporteExcel.Guardar(ruta, datos.Indicadores(), datos.Alertas()));
+                    if (!IsDisposed)
+                        MessageBox.Show(this, "Reporte guardado en:" + Environment.NewLine + ruta, "Exportar Excel");
+                }
+                catch (Exception ex) when (ex is SqlException || ex is System.IO.IOException || ex is UnauthorizedAccessException)
+                {
+                    if (!IsDisposed)
+                        MessageBox.Show(this, ex.Message, "No se pudo exportar el reporte");
+                }
+                finally
+                {
+                    if (!IsDisposed)
+                        boton.Enabled = true;
+                }
+            }
+        }
+
+        private async void RespaldarBase(object sender, EventArgs e)
+        {
+            var boton = (Button)sender;
+            boton.Enabled = false;
+            try
+            {
+                string ruta = await Task.Run(() => datos.RespaldarBase());
+                if (!IsDisposed)
+                    MessageBox.Show(this, "Respaldo guardado en el servidor SQL:" + Environment.NewLine + ruta, "Respaldar BD");
+            }
+            catch (SqlException ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show(this, ex.Message, "No se pudo respaldar BD_VENTAS");
+            }
+            finally
+            {
+                if (!IsDisposed)
+                    boton.Enabled = true;
+            }
         }
 
         private void btnNuevoCliente_Click(object sender, EventArgs e)

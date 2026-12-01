@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consulta de referencia · SYNKAT</title>
+<style>
+body { font: 1rem/1.55 system-ui, sans-serif; padding: 1.5rem; background: #eef3f8; color: #14273e; }
+main { max-width: 38rem; padding: 2rem; background: white; margin: 8vh auto; border-radius: 1rem; }
+output { display: block; margin: 1rem 0; padding: .8rem; background: #e5effa; font-size: 1.25rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Consulta de comprobante SYNKAT</h1>
+<p>Referencia incluida en el código QR</p>
+<output id="serie">Referencia ausente o inválida.</output>
+<p>La serie identifica el comprobante visual. Confirma su registro en SYNKAT. Esta página pública no accede a la base de ventas ni acredita validez ante SUNAT.</p>
+</main>
+<script>
+const serie = new URLSearchParams(location.search).get('serie') || '';
+if (/^[BF]001-[0-9]{8,10}$/.test(serie)) {
+  document.getElementById('serie').textContent = serie;
+}
+</script>
+</body>
+</html>
