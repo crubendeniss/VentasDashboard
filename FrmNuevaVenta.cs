@@ -25,6 +25,8 @@ namespace VentasDashboard
             Dock = DockStyle.Fill
         };
 
+        private readonly Label subtotal = new Label { AutoSize = true };
+        private readonly Label igv = new Label { AutoSize = true };
         private readonly Label importe = new Label { AutoSize = true };
         private readonly Button guardar = new Button
         {
@@ -50,24 +52,36 @@ namespace VentasDashboard
 
             Text = "Nueva venta";
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(570, 380);
+            ClientSize = new Size(620, 440);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             Font = new Font("Segoe UI", 10);
             AutoScaleMode = AutoScaleMode.Font;
 
-            campos.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+            campos.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175));
             campos.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-            AgregarCampo("Cliente", cliente);
+            var selectorCliente = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Fill, AutoSize = true };
+            selectorCliente.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            selectorCliente.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
+            var nuevoCliente = new Button
+            {
+                Text = "+", AccessibleName = "Nuevo cliente", Dock = DockStyle.Fill, AutoSize = true
+            };
+            nuevoCliente.Click += AgregarCliente;
+            selectorCliente.Controls.Add(cliente, 0, 0);
+            selectorCliente.Controls.Add(nuevoCliente, 1, 0);
+            AgregarCampo("Cliente", selectorCliente);
             AgregarCampo("Vendedor", vendedor);
             AgregarCampo("Medio de pago", pago);
-            AgregarCampo("Comprobante", comprobante);
+            AgregarCampo("Tipo de comprobante", comprobante);
             AgregarCampo("Producto", producto);
             AgregarCampo("Lote", lote);
             AgregarCampo("Cantidad", cantidad);
-            AgregarCampo("Importe", importe);
+            AgregarCampo("Subtotal (op. gravada)", subtotal);
+            AgregarCampo("IGV (18 %)", igv);
+            AgregarCampo("Total a pagar", importe);
 
             var cancelar = new Button
             {
@@ -108,6 +122,8 @@ namespace VentasDashboard
             producto.SelectedIndexChanged += (sender, e) => CargarLotes();
             lote.SelectedIndexChanged += (sender, e) => ActualizarImporte();
             cantidad.ValueChanged += (sender, e) => ActualizarImporte();
+            cantidad.TextChanged += (sender, e) => ActualizarImporte();
+            cliente.SelectedValueChanged += (sender, e) => ActualizarImporte();
             guardar.Click += Guardar;
             Shown += (sender, e) => CargarLotes();
         }
@@ -165,18 +181,54 @@ namespace VentasDashboard
 
             if (fila == null)
             {
+                subtotal.Text = igv.Text = "—";
                 importe.Text = "No hay lotes disponibles para este producto.";
                 return;
             }
 
             cantidad.Maximum = (int)fila["STOCK_LOTE"];
             decimal precio = (decimal)fila["PRECIO"];
-            importe.Text = $"S/ {precio * cantidad.Value:N2}";
+            bool cantidadValida = int.TryParse(cantidad.Text, out int unidades)
+                && unidades >= cantidad.Minimum && unidades <= cantidad.Maximum;
+            guardar.Enabled = guardar.Enabled && cantidadValida;
+
+            if (!cantidadValida)
+            {
+                subtotal.Text = igv.Text = importe.Text = "—";
+                return;
+            }
+
+            decimal total = precio * unidades;
+            decimal baseGravada = Math.Round(total / 1.18m, 2, MidpointRounding.AwayFromZero);
+            subtotal.Text = $"S/ {baseGravada:N2}";
+            igv.Text = $"S/ {total - baseGravada:N2}";
+            importe.Text = $"S/ {total:N2}";
+        }
+
+        private void AgregarCliente(object sender, EventArgs e)
+        {
+            try
+            {
+                using (var formulario = new FrmNuevoCliente(datos))
+                {
+                    if (formulario.ShowDialog(this) != DialogResult.OK)
+                        return;
+
+                    Enlazar(cliente, datos.Clientes(), "NOMBRE", "ID");
+                    cliente.SelectedValue = formulario.ClienteId;
+                    ActualizarImporte();
+                }
+            }
+            catch (SqlException ex)
+            {
+                MessageBox.Show(this, ex.Message, "No se pudo cargar la lista de clientes");
+            }
         }
 
         private void Guardar(object sender, EventArgs e)
         {
-            if (!guardar.Enabled || !(lote.SelectedItem is DataRowView fila))
+            if (!guardar.Enabled || !(lote.SelectedItem is DataRowView fila)
+                || !int.TryParse(cantidad.Text, out int unidades))
                 return;
 
             try
@@ -188,7 +240,7 @@ namespace VentasDashboard
                     (int)pago.SelectedValue,
                     (string)comprobante.SelectedItem,
                     (int)lote.SelectedValue,
-                    (int)cantidad.Value,
+                    unidades,
                     (decimal)fila["PRECIO"]);
 
                 DialogResult = DialogResult.OK;

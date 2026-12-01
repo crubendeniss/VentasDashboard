@@ -66,10 +66,11 @@ namespace VentasDashboard
         {
             TableLayoutPanel h = new TableLayoutPanel();
             h.Dock = DockStyle.Fill;
-            h.ColumnCount = 4;
+            h.ColumnCount = 5;
             h.RowCount = 1;
             h.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             h.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
             h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
             h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
 
@@ -105,6 +106,15 @@ namespace VentasDashboard
             };
             nuevaVenta.Click += btnNuevaVenta_Click;
             h.Controls.Add(nuevaVenta, 3, 0);
+
+            var nuevoCliente = new Button
+            {
+                Text = "Nuevo cliente",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(8, 8, 0, 8)
+            };
+            nuevoCliente.Click += btnNuevoCliente_Click;
+            h.Controls.Add(nuevoCliente, 4, 0);
 
             return h;
         }
@@ -254,6 +264,7 @@ namespace VentasDashboard
             dgvAlertas.MultiSelect = false;
             dgvAlertas.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             dgvAlertas.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            dgvAlertas.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
             dgvAlertas.CellFormatting += dgvAlertas_CellFormatting;
 
             pa.Controls.Add(dgvAlertas);
@@ -277,6 +288,22 @@ namespace VentasDashboard
             Cargar();
         }
 
+        private void btnNuevoCliente_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                using (var formulario = new FrmNuevoCliente(datos))
+                {
+                    if (formulario.ShowDialog(this) == DialogResult.OK)
+                        MessageBox.Show(this, "Cliente registrado.", "Nuevo cliente");
+                }
+            }
+            catch (SqlException ex)
+            {
+                MessageBox.Show(this, ex.Message, "No se pudieron cargar los distritos");
+            }
+        }
+
         private void btnNuevaVenta_Click(object sender, EventArgs e)
         {
             try
@@ -286,14 +313,29 @@ namespace VentasDashboard
                     if (formulario.ShowDialog(this) == DialogResult.OK)
                     {
                         Cargar();
-                        MessageBox.Show(this,
-                            $"Venta n.º {formulario.VentaId} registrada.", "Nueva venta");
+                        MostrarComprobante(formulario.VentaId);
                     }
                 }
             }
             catch (SqlException ex)
             {
                 MessageBox.Show(this, ex.Message, "No se pudieron cargar los datos de venta");
+            }
+        }
+
+        private void MostrarComprobante(int ventaId)
+        {
+            try
+            {
+                ComprobanteHtml.Abrir(datos.DatosComprobante(ventaId));
+            }
+            catch (Exception ex) when (ex is SqlException || ex is System.IO.IOException
+                || ex is UnauthorizedAccessException || ex is InvalidOperationException
+                || ex is System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show(this,
+                    $"La venta n.º {ventaId} quedó registrada. No se pudo abrir el comprobante."
+                    + Environment.NewLine + ex.Message, "Comprobante");
             }
         }
 
@@ -326,6 +368,16 @@ namespace VentasDashboard
                 dgvAlertas.Columns["STOCK_LOTE"].HeaderText = "Stock";
                 dgvAlertas.Columns["ESTADO_ALERTA"].HeaderText = "Estado";
                 dgvAlertas.Columns["ACCION"].HeaderText = "Acción";
+                dgvAlertas.Columns["PRODUCTO"].FillWeight = 220;
+                dgvAlertas.Columns["PRODUCTO"].MinimumWidth = 130;
+                dgvAlertas.Columns["PRODUCTO"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+                dgvAlertas.Columns["ACCION"].FillWeight = 180;
+                dgvAlertas.Columns["ACCION"].MinimumWidth = 112;
+                dgvAlertas.Columns["ACCION"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+                dgvAlertas.Columns["ESTADO_ALERTA"].MinimumWidth = 100;
+                dgvAlertas.Columns["DIAS_PARA_VENCER"].FillWeight = 50;
+                dgvAlertas.Columns["STOCK_LOTE"].FillWeight = 55;
+
 
                 lblActualizado.Text = "Actualizado: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
             }
@@ -406,13 +458,26 @@ namespace VentasDashboard
             object v = dgvAlertas.Rows[e.RowIndex].Cells["ESTADO_ALERTA"].Value;
             if (v == null) return;
 
+            Color fondo;
             switch (v.ToString().Trim())
             {
-                case "VENCIDO": e.CellStyle.BackColor = Color.FromArgb(255, 205, 210); break;
-                case "CRITICO": e.CellStyle.BackColor = Color.FromArgb(255, 224, 178); break;
-                case "POR VENCER": e.CellStyle.BackColor = Color.FromArgb(255, 249, 196); break;
-                case "CONTAMINADO": e.CellStyle.BackColor = Color.FromArgb(225, 190, 231); break;
+                case "VENCIDO":
+                case "CONTAMINADO":
+                    fondo = Color.FromArgb(255, 221, 223);
+                    break;
+                case "CRITICO":
+                    fondo = Color.FromArgb(255, 218, 166);
+                    break;
+                case "POR VENCER":
+                    fondo = Color.FromArgb(255, 249, 196);
+                    break;
+                default:
+                    return;
             }
+
+            e.CellStyle.BackColor = fondo;
+            e.CellStyle.SelectionBackColor = ControlPaint.Dark(fondo, 0.12f);
+            e.CellStyle.SelectionForeColor = Color.Black;
         }
 
         private void InitializeComponent()

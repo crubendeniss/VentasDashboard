@@ -17,6 +17,77 @@ namespace VentasDashboard
             }
         }
 
+        internal DataTable Clientes()
+        {
+            return Consultar("SELECT ID, NOMBRE FROM dbo.CLIENTE ORDER BY ID;");
+        }
+
+        internal DataTable Distritos()
+        {
+            return Consultar(@"SELECT D.ID, CONCAT(D.NOMBRE, ' - ', P.NOMBRE) AS NOMBRE
+                               FROM dbo.DISTRITO D
+                               JOIN dbo.PROVINCIA P ON P.ID = D.PROVINCIA_ID
+                               ORDER BY D.NOMBRE, P.NOMBRE, D.ID;");
+        }
+
+        internal int RegistrarCliente(string documento, string nombre, string telefono,
+            string direccion, int distritoId)
+        {
+            // El bloqueo protege la validación y la asignación del ID en la misma transacción.
+            const string sql = @"
+                IF EXISTS (SELECT 1 FROM dbo.CLIENTE WITH (TABLOCKX, HOLDLOCK)
+                           WHERE LTRIM(RTRIM(DNI)) = @Documento)
+                    THROW 50008, N'Ya existe un cliente con ese DNI o RUC.', 1;
+
+                DECLARE @Id INT = (SELECT ISNULL(MAX(ID), 0) + 1 FROM dbo.CLIENTE);
+                INSERT INTO dbo.CLIENTE (ID, DNI, NOMBRE, TELEFONO, DIRECCION, DISTRITO_ID)
+                VALUES (@Id, @Documento, @Nombre, @Telefono, @Direccion, @DistritoId);
+                SELECT @Id;";
+
+            using (var conexion = Conexion.ObtenerConexion())
+            {
+                conexion.Open();
+                using (var transaccion = conexion.BeginTransaction())
+                using (var comando = new SqlCommand(sql, conexion, transaccion))
+                {
+                    comando.Parameters.Add("@Documento", SqlDbType.VarChar, 11).Value = documento;
+                    comando.Parameters.Add("@Nombre", SqlDbType.VarChar, 100).Value = nombre;
+                    comando.Parameters.Add("@Telefono", SqlDbType.VarChar, 15).Value = telefono;
+                    comando.Parameters.Add("@Direccion", SqlDbType.VarChar, 150).Value = direccion;
+                    comando.Parameters.Add("@DistritoId", SqlDbType.Int).Value = distritoId;
+                    int id = (int)comando.ExecuteScalar();
+                    transaccion.Commit();
+                    return id;
+                }
+            }
+        }
+
+        internal DataTable DatosComprobante(int ventaId)
+        {
+            const string sql = @"
+                SELECT V.ID, V.FECHA, V.TIPO_COMPROBANTE, V.SUBTOTAL, V.IGV, V.TOTAL,
+                       C.DNI, C.NOMBRE AS CLIENTE, C.DIRECCION, D.NOMBRE AS DISTRITO,
+                       P.NOMBRE AS PRODUCTO, L.CODIGO_LOTE, DV.CANTIDAD,
+                       DV.PRECIO_UNITARIO, DV.SUBTOTAL AS IMPORTE
+                FROM dbo.VENTA V
+                JOIN dbo.CLIENTE C ON C.ID = V.CLIENTE_ID
+                LEFT JOIN dbo.DISTRITO D ON D.ID = C.DISTRITO_ID
+                JOIN dbo.DETALLE_VENTA DV ON DV.VENTA_ID = V.ID
+                JOIN dbo.LOTE L ON L.ID = DV.LOTE_ID
+                JOIN dbo.PRODUCTO P ON P.ID = L.PRODUCTO_ID
+                WHERE V.ID = @VentaId
+                ORDER BY DV.ID;";
+
+            using (var conexion = Conexion.ObtenerConexion())
+            using (var adaptador = new SqlDataAdapter(sql, conexion))
+            {
+                adaptador.SelectCommand.Parameters.Add("@VentaId", SqlDbType.Int).Value = ventaId;
+                var detalle = new DataTable();
+                adaptador.Fill(detalle);
+                return detalle;
+            }
+        }
+
         internal DataSet CatalogosVenta()
         {
             const string sql = @"
