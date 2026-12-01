@@ -17,7 +17,6 @@ namespace VentasDashboard
 
         private readonly Label estado = new Label { AutoSize = true, MaximumSize = new Size(525, 0) };
         private readonly Button buscar = new Button { Text = "Buscar", Dock = DockStyle.Fill };
-        private readonly Timer pausa = new Timer { Interval = 700 };
         private int revision;
         private string nombreAutocompletado;
         private string direccionAutocompletada;
@@ -52,14 +51,7 @@ namespace VentasDashboard
             entrada.Controls.Add(documento, 0, 0);
             entrada.Controls.Add(buscar, 1, 0);
             AgregarCampo(campos, "DNI / RUC", entrada);
-            buscar.Click += async (sender, args) => await BuscarAsync(true);
-            documento.KeyDown += async (sender, args) =>
-            {
-                if (args.KeyCode != Keys.Enter)
-                    return;
-                args.SuppressKeyPress = true;
-                await BuscarAsync(true);
-            };
+            buscar.Click += async (sender, args) => await BuscarAsync();
             documento.TextChanged += (sender, args) =>
             {
                 revision++;
@@ -71,12 +63,7 @@ namespace VentasDashboard
                 direccionAutocompletada = null;
                 buscar.Enabled = true;
                 estado.Text = "";
-                pausa.Stop();
-                if (ConsultaDocumento.Valido(documento.Text.Trim()))
-                    pausa.Start();
             };
-            pausa.Tick += async (sender, args) => await BuscarAsync(false);
-            Disposed += (sender, args) => pausa.Dispose();
             AgregarCampo(campos, "Nombre o razón social", nombre);
             AgregarCampo(campos, "Teléfono", telefono);
             AgregarCampo(campos, "Dirección", direccion);
@@ -130,16 +117,25 @@ namespace VentasDashboard
             campos.Controls.Add(control, 1, fila);
         }
 
-        private async Task BuscarAsync(bool manual)
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            pausa.Stop();
+            if (documento.Focused && keyData == Keys.Enter)
+            {
+                _ = BuscarAsync();
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private async Task BuscarAsync()
+        {
             string numero = documento.Text.Trim();
             if (!buscar.Enabled)
                 return;
             if (!ConsultaDocumento.Valido(numero))
             {
-                if (manual)
-                    estado.Text = "Escribe un DNI de 8 dígitos o un RUC de 11 dígitos.";
+                estado.Text = "Escribe un DNI de 8 dígitos o un RUC de 11 dígitos.";
                 return;
             }
 
