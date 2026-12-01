@@ -72,8 +72,9 @@ namespace VentasDashboard
             h.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
             h.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
             h.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int columna = 1; columna < h.ColumnCount; columna++)
+            for (int columna = 1; columna < h.ColumnCount - 1; columna++)
                 h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+            h.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
 
             Label titulo = new Label();
             titulo.Text = "DASHBOARD DE VENTAS";
@@ -125,10 +126,16 @@ namespace VentasDashboard
             h.Controls.Add(exportar, 4, 0);
             h.SetRowSpan(exportar, 2);
 
-            var respaldar = new Button { Text = "Respaldar BD", Dock = DockStyle.Fill, Margin = new Padding(8, 8, 0, 8) };
-            respaldar.Click += RespaldarBase;
-            h.Controls.Add(respaldar, 5, 0);
-            h.SetRowSpan(respaldar, 2);
+            var opciones = new Button { Text = "Opciones ▾", Dock = DockStyle.Fill, Margin = new Padding(8, 8, 0, 8) };
+            var menuOpciones = new ContextMenuStrip();
+            var respaldar = new ToolStripMenuItem("Respaldar BD (.bak)");
+            respaldar.Click += async (sender, args) => await RespaldarBase(opciones);
+            menuOpciones.Items.Add(respaldar);
+            opciones.Click += (sender, args) => menuOpciones.Show(
+                opciones, new Point(opciones.Width, opciones.Height), ToolStripDropDownDirection.BelowLeft);
+            opciones.Disposed += (sender, args) => menuOpciones.Dispose();
+            h.Controls.Add(opciones, 5, 0);
+            h.SetRowSpan(opciones, 2);
 
             return h;
         }
@@ -337,9 +344,8 @@ namespace VentasDashboard
             }
         }
 
-        private async void RespaldarBase(object sender, EventArgs e)
+        private async Task RespaldarBase(Button boton)
         {
-            var boton = (Button)sender;
             boton.Enabled = false;
             try
             {

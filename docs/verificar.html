@@ -3,24 +3,76 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Consulta de referencia · SYNKAT</title>
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>SYNKAT · Comprobante verificado</title>
 <style>
-body { font: 1rem/1.55 system-ui, sans-serif; padding: 1.5rem; background: #eef3f8; color: #14273e; }
-main { max-width: 38rem; padding: 2rem; background: white; margin: 8vh auto; border-radius: 1rem; }
-output { display: block; margin: 1rem 0; padding: .8rem; background: #e5effa; font-size: 1.25rem; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; background: #edf2f7; color: #15293f; }
+main { width: min(42rem, 100%); margin: 0 auto; padding: 1rem; }
+header { background: #173b61; color: white; border-radius: .8rem; padding: 1.1rem; margin-bottom: .85rem; }
+h1 { margin: 0; font-size: clamp(1.1rem, 4.6vw, 1.55rem); }
+.aviso { margin: 0 0 .9rem; color: #40536a; }
+dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin: 0; }
+dl[hidden] { display: none; }
+.tarjeta { min-width: 0; background: white; border: 1px solid #d9e4ef; border-radius: .65rem; padding: .9rem; }
+.tarjeta.ancha { grid-column: 1 / -1; }
+dt { color: #395770; font-size: .86rem; }
+dd { margin: .2rem 0 0; font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.total { background: #dcefe8; border-color: #c0decf; }
+.total dd { font-size: 1.3rem; }
+@media (max-width: 350px) { dl { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <main>
-<h1>Consulta de comprobante SYNKAT</h1>
-<p>Referencia incluida en el código QR</p>
-<output id="serie">Referencia ausente o inválida.</output>
-<p>La serie identifica el comprobante visual. Confirma su registro en SYNKAT. Esta página pública no accede a la base de ventas ni acredita validez ante SUNAT.</p>
+<header><h1>SYNKAT - COMPROBANTE VERIFICADO</h1></header>
+<p id="estado" class="aviso" role="status">El enlace no contiene datos válidos del comprobante.</p>
+<dl id="ficha" hidden>
+<div class="tarjeta"><dt>Tipo de comprobante</dt><dd id="tipo"></dd></div>
+<div class="tarjeta"><dt>N.º de comprobante</dt><dd id="numero"></dd></div>
+<div class="tarjeta"><dt>Fecha y hora</dt><dd id="fecha"></dd></div>
+<div class="tarjeta"><dt>DNI/RUC</dt><dd id="doc"></dd></div>
+<div class="tarjeta ancha"><dt>Cliente</dt><dd id="cliente"></dd></div>
+<div class="tarjeta"><dt>Subtotal (op. gravada)</dt><dd id="subtotal"></dd></div>
+<div class="tarjeta"><dt>IGV (18 %)</dt><dd id="igv"></dd></div>
+<div class="tarjeta ancha total"><dt>Total a pagar</dt><dd id="total"></dd></div>
+</dl>
 </main>
 <script>
-const serie = new URLSearchParams(location.search).get('serie') || '';
-if (/^[BF]001-[0-9]{8,10}$/.test(serie)) {
-  document.getElementById('serie').textContent = serie;
+const parametros = new URLSearchParams(window.location.search);
+const leer = clave => parametros.get(clave) || '';
+const mostrar = (id, valor) => { document.getElementById(id).textContent = valor || '—'; };
+const estado = document.getElementById('estado');
+const numeroValido = /^[BF]001-[0-9]{8,10}$/;
+const moneda = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
+
+const tipo = leer('tipo');
+const numero = leer('numero');
+const fecha = leer('fecha');
+const cliente = leer('cliente');
+const doc = leer('doc');
+const importes = ['subtotal', 'igv', 'total'];
+const tipoValido = (tipo === 'Boleta' && numero.startsWith('B001-'))
+    || (tipo === 'Factura' && numero.startsWith('F001-'));
+const fechaValida = /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/.test(fecha);
+const importesValidos = importes.every(clave => /^\d{1,8}\.\d{2}$/.test(leer(clave)));
+
+if (numeroValido.test(numero) && tipoValido && fechaValida && importesValidos) {
+    mostrar('tipo', tipo);
+    mostrar('numero', numero);
+    mostrar('fecha', fecha);
+    mostrar('cliente', cliente.slice(0, 100));
+    mostrar('doc', doc.slice(0, 11));
+    importes.forEach(clave => mostrar(clave, moneda.format(Number(leer(clave)))));
+    document.getElementById('ficha').hidden = false;
+    estado.textContent = 'Datos incluidos en el QR. Confirma su autenticidad en SYNKAT. Esta ficha no acredita validez ante SUNAT.';
+} else {
+    const serieAnterior = leer('serie');
+    if (numeroValido.test(serieAnterior)) {
+        estado.textContent = 'Referencia de un comprobante anterior: ' + serieAnterior + '. Consulta el detalle en SYNKAT.';
+    }
 }
 </script>
 </body>
